@@ -69,6 +69,7 @@ class DHCPMessage {
       const shill::ByteString& client_hardware_address);
   void SetClientIdentifier(const shill::ByteString& client_identifier);
   void SetClientIPAddress(uint32_t client_ip_address);
+  void SetYourIPAddress(uint32_t your_ip_address);
   void SetErrorMessage(const std::string& error_message);
   void SetLeaseTime(uint32_t lease_time);
   void SetMessageType(uint8_t message_type);

@@ -67,7 +67,8 @@ struct __attribute__((__packed__)) RawDHCPMessage {
 }  // namespace
 
 DHCPMessage::DHCPMessage()
-    : requested_ip_address_(0),
+    : subnet_mask_(0),
+      requested_ip_address_(0),
       lease_time_(0),
       message_type_(0),
       server_identifier_(0),
@@ -285,6 +286,15 @@ bool DHCPMessage::Serialize(ByteString* data) const {
   raw_message.siaddr = htonl(next_server_ip_address_);
   raw_message.giaddr = htonl(agent_ip_address_);
   raw_message.cookie = htonl(cookie_);
+  if (client_hardware_address_.GetLength() != hardware_address_length_) {
+    LOG(ERROR) << "Inconsistant hardware address with hardware address length";
+    return false;
+  }
+  if (hardware_address_length_ > kClientHardwareAddressLength) {
+    LOG(ERROR) << "Invalid hardware address length";
+    return false;
+  }
+  memset(raw_message.chaddr, 0, kClientHardwareAddressLength);
   memcpy(raw_message.chaddr,
          client_hardware_address_.GetConstData(),
          hardware_address_length_);
@@ -292,28 +302,25 @@ bool DHCPMessage::Serialize(ByteString* data) const {
     LOG(ERROR) << "Invalid server name length: " << servername_.length();
     return false;
   }
+  memset(raw_message.sname, 0, kServerNameLength);
   memcpy(raw_message.sname,
          servername_.c_str(),
          servername_.length());
-  raw_message.sname[servername_.length()] = 0;
   if (bootfile_.length() >= kBootFileLength) {
     LOG(ERROR) << "Invalid boot file length: " << bootfile_.length();
     return false;
   }
+  memset(raw_message.file, 0, kBootFileLength);
   memcpy(raw_message.file,
          bootfile_.c_str(),
          bootfile_.length());
-  raw_message.file[bootfile_.length()] = 0;
   data->Append(ByteString(reinterpret_cast<const char*>(&raw_message),
                           sizeof(raw_message) - kDHCPOptionLength));
   // Append DHCP options to the message.
+  // For the sake of testing,
+  // the options are appended in the order of increasing option code.
   DHCPOptionsWriter* options_writer = DHCPOptionsWriter::GetInstance();
-  if (options_writer->WriteUInt8Option(data,
-                                       kDHCPOptionMessageType,
-                                       message_type_) == -1) {
-    LOG(ERROR) << "Failed to write message type option";
-    return false;
-  }
+  // Option 50:
   if (requested_ip_address_ != 0) {
     if (options_writer->WriteUInt32Option(data,
                                           kDHCPOptionRequestedIPAddr,
@@ -322,6 +329,7 @@ bool DHCPMessage::Serialize(ByteString* data) const {
       return false;
     }
   }
+  // Option 51.
   if (lease_time_ != 0) {
     if (options_writer->WriteUInt32Option(data,
                                           kDHCPOptionLeaseTime,
@@ -330,6 +338,14 @@ bool DHCPMessage::Serialize(ByteString* data) const {
       return false;
     }
   }
+  // Option 53.
+  if (options_writer->WriteUInt8Option(data,
+                                       kDHCPOptionMessageType,
+                                       message_type_) == -1) {
+    LOG(ERROR) << "Failed to write message type option";
+    return false;
+  }
+  // Option 54.
   if (server_identifier_ != 0) {
     if (options_writer->WriteUInt32Option(data,
                                           kDHCPOptionServerIdentifier,
@@ -338,19 +354,21 @@ bool DHCPMessage::Serialize(ByteString* data) const {
       return false;
     }
   }
-  if (error_message_.size() != 0) {
-    if (options_writer->WriteStringOption(data,
-                                          kDHCPOptionMessage,
-                                          error_message_) == -1) {
-      LOG(ERROR) << "Failed to write error message option";
-      return false;
-    }
-  }
+  // Option 55.
   if (parameter_request_list_.size() != 0) {
     if (options_writer->WriteUInt8ListOption(data,
                                              kDHCPOptionParameterRequestList,
                                              parameter_request_list_) == -1) {
       LOG(ERROR) << "Failed to write parameter request list";
+      return false;
+    }
+  }
+  // Option 56.
+  if (error_message_.size() != 0) {
+    if (options_writer->WriteStringOption(data,
+                                          kDHCPOptionMessage,
+                                          error_message_) == -1) {
+      LOG(ERROR) << "Failed to write error message option";
       return false;
     }
   }
@@ -392,6 +410,10 @@ void DHCPMessage::SetClientIdentifier(
 
 void DHCPMessage::SetClientIPAddress(uint32_t client_ip_address) {
   client_ip_address_ = client_ip_address;
+}
+
+void DHCPMessage::SetYourIPAddress(uint32_t your_ip_address) {
+  your_ip_address_ = your_ip_address;
 }
 
 void DHCPMessage::SetClientHardwareAddress(

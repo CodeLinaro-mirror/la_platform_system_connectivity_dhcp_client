@@ -58,10 +58,6 @@
                                 0x00, 0x00, 0x00, 0x00
 
 #define TRANSACTION_ID 0x0f, 0x22, 0xa3, 0x50
-#define CLIENT_IP_ADDRESS 0x00, 0x00, 0x00, 0x00
-#define YOUR_IP_ADDRESS 0xaf, 0x23, 0x11, 0x34
-#define NEXT_SERVER_IP_ADDRESS 0x00, 0x00, 0x00, 0x00
-#define AGENT_IP_ADDRESS 0x00, 0x00, 0x00, 0x00
 #define SECONDS 0x00, 0x00
 #define FLAGS 0x00, 0x00
 #define HOPS 0x00
@@ -72,6 +68,11 @@
 #define END_TAG 0xff
 #define SERVER_ID 0x01, 0xa2, 0x01, 0x1b
 #define LEASE_TIME 0x00, 0x00, 0x11, 0x11
+#define ZERO_IP_ADDRESS 0x00, 0x00, 0x00, 0x00
+#define FAKE_IP_ADDRESS1 0xae, 0x23, 0x15, 0x03
+#define FAKE_IP_ADDRESS2 0x9f, 0x01, 0xfb0, 0x00
+
+using shill::ByteString;
 
 namespace dhcp_client {
 namespace {
@@ -93,16 +94,16 @@ const uint8_t kFakeDHCPOfferMessage[] = {
     TRANSACTION_ID,  // xid
     SECONDS,  // secs
     FLAGS,  // flags
-    CLIENT_IP_ADDRESS,  // ciaddr
-    YOUR_IP_ADDRESS,  // yiaddr
-    NEXT_SERVER_IP_ADDRESS,  // siaddr
-    AGENT_IP_ADDRESS,  // giaddr
+    ZERO_IP_ADDRESS,  // ciaddr
+    FAKE_IP_ADDRESS1,  // yiaddr
+    ZERO_IP_ADDRESS,  // siaddr
+    ZERO_IP_ADDRESS,  // giaddr
     CLIENT_HARDWARE_ADDRESS,  // chaddr
     SERVER_NAME,  // sname
     BOOT_FILE,  // file
     COOKIE,  // cookie
-    kDHCPOptionMessageType, 0x01, kDHCPMessageTypeOffer,  // message type option
     kDHCPOptionLeaseTime, 0x04, LEASE_TIME,  // lease time option
+    kDHCPOptionMessageType, 0x01, kDHCPMessageTypeOffer,  // message type option
     kDHCPOptionServerIdentifier, 0x04, SERVER_ID,  // server identifier option
     END_TAG  // options end tag
 };
@@ -115,16 +116,16 @@ const uint8_t kFakeDHCPAckMessage[] = {
     TRANSACTION_ID,  // xid
     SECONDS,  // secs
     FLAGS,  // flags
-    CLIENT_IP_ADDRESS,  // ciaddr
-    YOUR_IP_ADDRESS,  // yiaddr
-    NEXT_SERVER_IP_ADDRESS,  // siaddr
-    AGENT_IP_ADDRESS,  // giaddr
+    ZERO_IP_ADDRESS,  // ciaddr
+    FAKE_IP_ADDRESS1,  // yiaddr
+    ZERO_IP_ADDRESS,  // siaddr
+    ZERO_IP_ADDRESS,  // giaddr
     CLIENT_HARDWARE_ADDRESS,  // chaddr
     SERVER_NAME,  // sname
     BOOT_FILE,  // file
     COOKIE,  // cookie
-    kDHCPOptionMessageType, 0x01, kDHCPMessageTypeAck,  // message type option
     kDHCPOptionLeaseTime, 0x04, LEASE_TIME,  // lease time option
+    kDHCPOptionMessageType, 0x01, kDHCPMessageTypeAck,  // message type option
     kDHCPOptionServerIdentifier, 0x04, SERVER_ID,  // server identifier option
     END_TAG  // options end tag
 };
@@ -137,10 +138,10 @@ const uint8_t kFakeDHCPNakMessage[] = {
     TRANSACTION_ID,  // xid
     SECONDS,  // secs
     FLAGS,  // flags
-    CLIENT_IP_ADDRESS,  // ciaddr
-    YOUR_IP_ADDRESS,  // yiaddr
-    NEXT_SERVER_IP_ADDRESS,  // siaddr
-    AGENT_IP_ADDRESS,  // giaddr
+    ZERO_IP_ADDRESS,  // ciaddr
+    ZERO_IP_ADDRESS,  // yiaddr
+    ZERO_IP_ADDRESS,  // siaddr
+    ZERO_IP_ADDRESS,  // giaddr
     CLIENT_HARDWARE_ADDRESS,  // chaddr
     SERVER_NAME,  // sname
     BOOT_FILE,  // file
@@ -149,11 +150,99 @@ const uint8_t kFakeDHCPNakMessage[] = {
     kDHCPOptionServerIdentifier, 0x04, SERVER_ID,  // server identifier option
     END_TAG  // options end tag
 };
+
+const uint8_t kFakeDHCPDiscoverMessage[] = {
+    REQUEST,  // op, nak is a reply message
+    HARDWARE_ADDRESS_TYPE,  // htype
+    HARDWARE_ADDRESS_LENGTH,  // hlen
+    HOPS,  // hops
+    TRANSACTION_ID,  // xid
+    SECONDS,  // secs
+    FLAGS,  // flags
+    ZERO_IP_ADDRESS,  // ciaddr
+    ZERO_IP_ADDRESS,  // yiaddr
+    ZERO_IP_ADDRESS,  // siaddr
+    ZERO_IP_ADDRESS,  // giaddr
+    CLIENT_HARDWARE_ADDRESS,  // chaddr
+    SERVER_NAME,  // sname
+    BOOT_FILE,  // file
+    COOKIE,  // cookie
+    // message type option
+    kDHCPOptionMessageType, 0x01, kDHCPMessageTypeDiscover,
+    kDHCPOptionServerIdentifier, 0x04, SERVER_ID,  // server identifier option
+    END_TAG  // options end tag
+};
+
+const uint8_t kFakeDHCPRequestMessage[] = {
+    REQUEST,  // op, nak is a reply message
+    HARDWARE_ADDRESS_TYPE,  // htype
+    HARDWARE_ADDRESS_LENGTH,  // hlen
+    HOPS,  // hops
+    TRANSACTION_ID,  // xid
+    SECONDS,  // secs
+    FLAGS,  // flags
+    ZERO_IP_ADDRESS,  // ciaddr
+    ZERO_IP_ADDRESS,  // yiaddr
+    ZERO_IP_ADDRESS,  // siaddr
+    ZERO_IP_ADDRESS,  // giaddr
+    CLIENT_HARDWARE_ADDRESS,  // chaddr
+    SERVER_NAME,  // sname
+    BOOT_FILE,  // file
+    COOKIE,  // cookie
+    // message type option
+    kDHCPOptionMessageType, 0x01, kDHCPMessageTypeRequest,
+    END_TAG  // options end tag
+};
+
+const uint8_t kFakeDHCPDeclineMessage[] = {
+    REQUEST,  // op, nak is a reply message
+    HARDWARE_ADDRESS_TYPE,  // htype
+    HARDWARE_ADDRESS_LENGTH,  // hlen
+    HOPS,  // hops
+    TRANSACTION_ID,  // xid
+    SECONDS,  // secs
+    FLAGS,  // flags
+    ZERO_IP_ADDRESS,  // ciaddr
+    ZERO_IP_ADDRESS,  // yiaddr
+    ZERO_IP_ADDRESS,  // siaddr
+    ZERO_IP_ADDRESS,  // giaddr
+    CLIENT_HARDWARE_ADDRESS,  // chaddr
+    SERVER_NAME,  // sname
+    BOOT_FILE,  // file
+    COOKIE,  // cookie
+    // message type option
+    kDHCPOptionMessageType, 0x01, kDHCPMessageTypeDecline,
+    END_TAG  // options end tag
+};
+
+const uint8_t kFakeDHCPReleaseMessage[] = {
+    REQUEST,  // op, nak is a reply message
+    HARDWARE_ADDRESS_TYPE,  // htype
+    HARDWARE_ADDRESS_LENGTH,  // hlen
+    HOPS,  // hops
+    TRANSACTION_ID,  // xid
+    SECONDS,  // secs
+    FLAGS,  // flags
+    ZERO_IP_ADDRESS,  // ciaddr
+    ZERO_IP_ADDRESS,  // yiaddr
+    ZERO_IP_ADDRESS,  // siaddr
+    ZERO_IP_ADDRESS,  // giaddr
+    CLIENT_HARDWARE_ADDRESS,  // chaddr
+    SERVER_NAME,  // sname
+    BOOT_FILE,  // file
+    COOKIE,  // cookie
+    // message type option
+    kDHCPOptionMessageType, 0x01, kDHCPMessageTypeRelease,
+    END_TAG  // options end tag
+};
+
 const uint8_t kFakeTransactionID[] = {TRANSACTION_ID};
 const uint8_t kFakeServerIdentifier[] = {SERVER_ID};
 const uint8_t kFakeLeaseTime[] = {LEASE_TIME};
-const uint8_t kFakeYourIPAddress[] = {YOUR_IP_ADDRESS};
+const uint8_t kFakeIPAddress1[] = {FAKE_IP_ADDRESS1};
+const uint8_t kZeroIPAddress[] = {ZERO_IP_ADDRESS};
 const uint8_t kFakeHardwareAddress[] = {CLIENT_HARDWARE_ADDRESS};
+const uint8_t kHardwareAddressLength = HARDWARE_ADDRESS_LENGTH;
 size_t kFakeDHCPOfferMessageLength = sizeof(kFakeDHCPOfferMessage);
 size_t kFakeDHCPAckMessageLength = sizeof(kFakeDHCPAckMessage);
 size_t kFakeDHCPNakMessageLength = sizeof(kFakeDHCPNakMessage);
@@ -189,7 +278,7 @@ TEST_F(DHCPMessageTest, InitFromBufferMessageTypeOffer) {
             msg.server_identifier());
   EXPECT_EQ(ntohl(*reinterpret_cast<const uint32_t*>(kFakeLeaseTime)),
             msg.lease_time());
-  EXPECT_EQ(ntohl(*reinterpret_cast<const uint32_t*>(kFakeYourIPAddress)),
+  EXPECT_EQ(ntohl(*reinterpret_cast<const uint32_t*>(kFakeIPAddress1)),
             msg.your_ip_address());
   EXPECT_EQ(0, std::memcmp(kFakeHardwareAddress,
                            msg.client_hardware_address().GetConstData(),
@@ -208,7 +297,7 @@ TEST_F(DHCPMessageTest, InitFromBufferMessageTypeAck) {
             msg.server_identifier());
   EXPECT_EQ(ntohl(*reinterpret_cast<const uint32_t*>(kFakeLeaseTime)),
             msg.lease_time());
-  EXPECT_EQ(ntohl(*reinterpret_cast<const uint32_t*>(kFakeYourIPAddress)),
+  EXPECT_EQ(ntohl(*reinterpret_cast<const uint32_t*>(kFakeIPAddress1)),
             msg.your_ip_address());
   EXPECT_EQ(0, std::memcmp(kFakeHardwareAddress,
                            msg.client_hardware_address().GetConstData(),
@@ -228,6 +317,76 @@ TEST_F(DHCPMessageTest, InitFromBufferMessageTypeNak) {
   EXPECT_EQ(0, std::memcmp(kFakeHardwareAddress,
                            msg.client_hardware_address().GetConstData(),
                            msg.client_hardware_address().GetLength()));
+}
+
+TEST_F(DHCPMessageTest, SerialzeDHCPDiscoverMessage) {
+  DHCPMessage msg;
+  DHCPMessage::InitRequest(&msg);
+  msg.SetMessageType(kDHCPMessageTypeDiscover);
+  msg.SetClientHardwareAddress(ByteString(kFakeHardwareAddress,
+                               kHardwareAddressLength));
+  msg.SetServerIdentifier(
+      ntohl(*reinterpret_cast<const uint32_t*>(kFakeServerIdentifier)));
+  msg.SetClientIPAddress(
+      ntohl(*reinterpret_cast<const uint32_t*>(kZeroIPAddress)));
+  msg.SetTransactionID(
+      ntohl(*reinterpret_cast<const uint32_t*>(kFakeTransactionID)));
+  ByteString buffer;
+  EXPECT_TRUE(msg.Serialize(&buffer));
+  EXPECT_EQ(0, std::memcmp(kFakeDHCPDiscoverMessage,
+                           buffer.GetConstData(),
+                           buffer.GetLength()));
+}
+
+TEST_F(DHCPMessageTest, SerialzeDHCPRequestMessage) {
+  DHCPMessage msg;
+  DHCPMessage::InitRequest(&msg);
+  msg.SetMessageType(kDHCPMessageTypeRequest);
+  msg.SetClientHardwareAddress(ByteString(kFakeHardwareAddress,
+                               kHardwareAddressLength));
+  msg.SetClientIPAddress(
+      ntohl(*reinterpret_cast<const uint32_t*>(kZeroIPAddress)));
+  msg.SetTransactionID(
+      ntohl(*reinterpret_cast<const uint32_t*>(kFakeTransactionID)));
+  ByteString buffer;
+  EXPECT_TRUE(msg.Serialize(&buffer));
+  EXPECT_EQ(0, std::memcmp(kFakeDHCPRequestMessage,
+                           buffer.GetConstData(),
+                           buffer.GetLength()));
+}
+
+TEST_F(DHCPMessageTest, SerialzeDHCPDeclineMessage) {
+  DHCPMessage msg;
+  DHCPMessage::InitRequest(&msg);
+  msg.SetMessageType(kDHCPMessageTypeDecline);
+  msg.SetClientHardwareAddress(ByteString(kFakeHardwareAddress,
+                               kHardwareAddressLength));
+  msg.SetClientIPAddress(
+      ntohl(*reinterpret_cast<const uint32_t*>(kZeroIPAddress)));
+  msg.SetTransactionID(
+      ntohl(*reinterpret_cast<const uint32_t*>(kFakeTransactionID)));
+  ByteString buffer;
+  EXPECT_TRUE(msg.Serialize(&buffer));
+  EXPECT_EQ(0, std::memcmp(kFakeDHCPDeclineMessage,
+                           buffer.GetConstData(),
+                           buffer.GetLength()));
+}
+
+TEST_F(DHCPMessageTest, SerialzeDHCPReleaseMessage) {
+  DHCPMessage msg;
+  DHCPMessage::InitRequest(&msg);
+  msg.SetMessageType(kDHCPMessageTypeRelease);
+  msg.SetClientHardwareAddress(ByteString(kFakeHardwareAddress,
+                               kHardwareAddressLength));
+  msg.SetClientIPAddress(
+      ntohl(*reinterpret_cast<const uint32_t*>(kZeroIPAddress)));
+  msg.SetTransactionID(
+      ntohl(*reinterpret_cast<const uint32_t*>(kFakeTransactionID)));
+  ByteString buffer;
+  EXPECT_TRUE(msg.Serialize(&buffer));
+  EXPECT_EQ(0, std::memcmp(kFakeDHCPReleaseMessage,
+                           buffer.GetConstData(),
+                           buffer.GetLength()));
 }
 
 }  // namespace dhcp_client
