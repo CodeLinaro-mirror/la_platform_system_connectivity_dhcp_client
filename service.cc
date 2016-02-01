@@ -19,7 +19,6 @@
 #include <string>
 
 #include "dhcp_client/device_info.h"
-#include "dhcp_client/manager.h"
 
 using std::string;
 

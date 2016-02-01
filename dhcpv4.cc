@@ -16,6 +16,7 @@
 
 #include "dhcp_client/dhcpv4.h"
 
+#include <arpa/inet.h>
 #include <linux/filter.h>
 #include <linux/if_packet.h>
 #include <net/ethernet.h>
@@ -25,11 +26,13 @@
 #include <netinet/udp.h>
 
 #include <random>
+#include <vector>
 
 #include <base/bind.h>
 #include <base/logging.h>
 
 #include "dhcp_client/dhcp_message.h"
+#include "dhcp_client/dhcp_options.h"
 
 using base::Bind;
 using base::Unretained;
@@ -42,13 +45,25 @@ namespace {
 // UDP port numbers for DHCP.
 const uint16_t kDHCPServerPort = 67;
 const uint16_t kDHCPClientPort = 68;
-
+/* Renewal time in terms of lease duration percentage. */
+const uint32_t kRenewalTimePercentage = 50;
+/* Rebinding time in terms of lease duration percentage. */
+const uint32_t kRebindTimePercentage = 87;
 const int kInvalidSocketDescriptor = -1;
-
 // RFC 791: the minimum value for a correct header is 20 octets.
 // The maximum value is 60 octets.
 const size_t kIPHeaderMinLength = 20;
 const size_t kIPHeaderMaxLength = 60;
+// DHCP parameters we request from server.
+const uint8_t kDefaultParameterRequestList[] = {
+    kDHCPOptionSubnetMask,
+    kDHCPOptionRouter,
+    kDHCPOptionDNSServer,
+    kDHCPOptionDomainName,
+    kDHCPOptionLeaseTime,
+    kDHCPOptionRenewalTime,
+    kDHCPOptionRebindingTime
+};
 
 // Socket filter for dhcp packet.
 const sock_filter dhcp_bpf_filter[] = {
@@ -62,6 +77,7 @@ const sock_filter dhcp_bpf_filter[] = {
   BPF_STMT(BPF_RET + BPF_K, 0x0fffffff),
   BPF_STMT(BPF_RET + BPF_K, 0),
 };
+
 const int dhcp_bpf_filter_len =
     sizeof(dhcp_bpf_filter) / sizeof(dhcp_bpf_filter[0]);
 }  // namespace
@@ -84,19 +100,30 @@ DHCPV4::DHCPV4(const std::string& interface_name,
       event_dispatcher_(event_dispatcher),
       io_handler_factory_(
           IOHandlerFactoryContainer::GetInstance()->GetIOHandlerFactory()),
+      weak_ptr_factory_(this),
       state_(State::INIT),
-      from_(INADDR_ANY),
-      to_(INADDR_BROADCAST),
       socket_(kInvalidSocketDescriptor),
       sockets_(new shill::Sockets()),
       random_engine_(time(nullptr)) {
+  ResetStateVariables();
 }
 
 DHCPV4::~DHCPV4() {
   Stop();
 }
 
+void DHCPV4::ResetStateVariables() {
+  state_ = State::INIT;
+  server_identifier_ = 0;
+  transaction_id_ = 0;
+  offered_ip_address_ = 0;
+  subnet_mask_ = 0;
+  client_ip_ = INADDR_ANY;
+  server_ip_ = INADDR_BROADCAST;
+}
+
 void DHCPV4::ParseRawPacket(shill::InputData* data) {
+  LOG(INFO) << __func__;
   if (data->len < sizeof(iphdr)) {
     LOG(ERROR) << "Invalid packet length from buffer";
     return;
@@ -147,16 +174,22 @@ bool DHCPV4::Start() {
   if (!CreateRawSocket()) {
     return false;
   }
-
   input_handler_.reset(io_handler_factory_->CreateIOInputHandler(
       socket_,
       Bind(&DHCPV4::ParseRawPacket, Unretained(this)),
       Bind(&DHCPV4::OnReadError, Unretained(this))));
+  // TODO(nywang): use existing configuration from persistent storage
+  if (!SendDiscover()) {
+    return false;
+  }
   return true;
 }
 
 void DHCPV4::Stop() {
   input_handler_.reset();
+  if (!SendRelease()) {
+    LOG(ERROR) << "Failed to send DHCP release message";
+  }
   if (socket_ != kInvalidSocketDescriptor) {
     sockets_->Close(socket_);
   }
@@ -211,15 +244,253 @@ bool DHCPV4::CreateRawSocket() {
 }
 
 void DHCPV4::HandleOffer(const DHCPMessage& msg) {
+  LOG(INFO) << __func__;
+  if (state_ != State::SELECT) {
+    LOG(WARNING) << "Ignore DHCP Offer message";
+    return;
+  }
+  if (msg.server_identifier() == 0) {
+    LOG(ERROR) << "Option server identifier is missing";
+    return;
+  }
+  LOG(INFO) << "Server IP: " << IPtoString(msg.server_identifier());
+
+  uint32_t your_ip_address = msg.your_ip_address();
+  if (your_ip_address == INADDR_ANY ||
+      your_ip_address == INADDR_BROADCAST) {
+    LOG(ERROR) << "Reject invalid IP address from server";
+    return;
+  }
+  LOG(INFO) << "Lease IP: " << IPtoString(your_ip_address);
+
+  uint32_t lease_time = msg.lease_time();
+  if (lease_time == 0) {
+    LOG(ERROR) << "Reject invalid lease time from server";
+    return;
+  }
+  LOG(INFO) << "Lease Time: " << lease_time;
+
+  if (msg.subnet_mask() == 0) {
+    LOG(ERROR) << "Reject invalid subnet mask from server";
+    return;
+  }
+  LOG(INFO) << "Subnet mask: " << IPtoString(msg.subnet_mask());
+
+
+  // Accept this offer, send request packet.
+  LOG(INFO) << "Accept offer with ip: " << IPtoString(your_ip_address);
+  DHCPMessage message;
+  DHCPMessage::InitRequest(&message);
+  message.SetMessageType(kDHCPMessageTypeRequest);
+  message.SetClientHardwareAddress(hardware_address_);
+  message.SetRequestedIpAddress(your_ip_address);
+  message.SetTransactionID(msg.transaction_id());
+  message.SetServerIdentifier(msg.server_identifier());
+  message.SetParameterRequestList(
+      std::vector<uint8_t>(kDefaultParameterRequestList,
+                           kDefaultParameterRequestList +
+                               sizeof(kDefaultParameterRequestList)));
+  ByteString packet;
+  if (!MakeRawPacket(message, &packet)) {
+    LOG(ERROR) << "Failed to serialize a DHCP request message";
+    return;
+  }
+  if (!SendRawPacket(packet)) {
+    LOG(ERROR) << "Failed to send a DHCP request packet";
+    return;
+  }
+  // Set state variables upon success.
+  state_ = State::REQUEST;
+  offered_ip_address_ = your_ip_address;
+  server_identifier_ = msg.server_identifier();
+  transaction_id_ = msg.transaction_id();
+  subnet_mask_ = msg.subnet_mask();
   return;
 }
 
 void DHCPV4::HandleAck(const DHCPMessage& msg) {
+  LOG(INFO) << __func__;
+  if (state_ != State::REQUEST &&
+      state_ != State::RENEW &&
+      state_ != State::REBIND &&
+      state_ != State::REBOOT) {
+    LOG(WARNING) << "Ignore DHCP Ack message";
+    return;
+  }
+  if (msg.server_identifier() == 0) {
+    LOG(ERROR) << "Option server identifier is missing";
+    return;
+  }
+  if (msg.server_identifier() != server_identifier_) {
+    LOG(ERROR) << "Option server doesn't match";
+    return;
+  }
+  LOG(INFO) << "Server IP: " << IPtoString(server_identifier_);
+
+  uint32_t your_ip_address = msg.your_ip_address();
+  // In case that this offered ip is different from we got from DHCP offer.
+  if (offered_ip_address_ != msg.your_ip_address()) {
+    LOG(ERROR) << "Reject invalid IP address from server";
+    return;
+  }
+  LOG(INFO) << "Lease IP: " << IPtoString(your_ip_address);
+
+  uint32_t lease_time = msg.lease_time();
+  if (lease_time == 0 && state_ == State::REQUEST) {
+    LOG(ERROR) << "Reject invalid lease time from server";
+    return;
+  }
+  LOG(INFO) << "Lease Time: " << lease_time;
+
+  if (msg.subnet_mask() != subnet_mask_) {
+    LOG(ERROR) << "Reject invalid subnet mask from server";
+    return;
+  }
+  LOG(INFO) << "Subnet mask: " << IPtoString(msg.subnet_mask());
+
+  std::vector<uint32_t> router = msg.router();
+  if (router.size() == 0) {
+    LOG(ERROR) << "Failed to get default gateway address from DHCP Ack";
+    return;
+  }
+  LOG(INFO) << "Routers:";
+  for (uint32_t ip : router) {
+    LOG(INFO) << IPtoString(ip);
+  }
+
+  std::vector<uint32_t> dns_server = msg.dns_server();
+  if (dns_server.size() == 0) {
+    LOG(WARNING) << "Failed to get DNS server address from DHCP Ack";
+    // Shill will use Google DNS server
+    // in case no DNS server is provided by DHCP.
+  } else {
+    LOG(INFO) << "DNS Server:";
+    for (uint32_t ip : dns_server) {
+      LOG(INFO) << IPtoString(ip);
+    }
+  }
+
+  // TODO(nywang): Validate the ip address using ARP.
+  // TODO(nywang): Validate the gateway address using ARP.
+  // Accept the ACK.
+  uint32_t renewal_time = lease_time * kRenewalTimePercentage / 100;
+  uint32_t rebinding_time = lease_time * kRebindTimePercentage / 100;
+  // Override the renewal time or rebinding time if ACK specifies the value.
+  if (msg.renewal_time() != 0) {
+    renewal_time = msg.renewal_time();
+  }
+  if (msg.rebinding_time() != 0) {
+    rebinding_time = msg.rebinding_time();
+  }
+  renewal_task_callback_.Reset(
+      Bind(&DHCPV4::RenewalTask, weak_ptr_factory_.GetWeakPtr()));
+  rebind_task_callback_.Reset(
+      Bind(&DHCPV4::RebindTask, weak_ptr_factory_.GetWeakPtr()));
+
+  event_dispatcher_->PostDelayedTask(renewal_task_callback_.callback(),
+                                     1000 * renewal_time);
+  event_dispatcher_->PostDelayedTask(rebind_task_callback_.callback(),
+                                     1000 * rebinding_time);
+  // Set state variables upon a valid Ack.
+  state_ = State::BOUND;
+  client_ip_ = offered_ip_address_;
+  server_ip_ = server_identifier_;
+  // TODO(nywang): Notify shill to configure the ip, gateway and DNS server.
+  // TODO(nywang): Setup a udp socket for future unicast, so that kernel can
+  // fill the ethernet header with gateway mac address for us.
   return;
 }
 
 void DHCPV4::HandleNak(const DHCPMessage& msg) {
+  LOG(INFO) << __func__;
+  if (state_ != State::REBIND &&
+      state_ != State::RENEW &&
+      state_ != State::REQUEST &&
+      state_ != State::REBOOT) {
+    LOG(WARNING) << "Ignore DHCP Nak message";
+    return;
+  }
+  if (msg.server_identifier() == 0) {
+    LOG(ERROR) << "Option server identifier is missing";
+    return;
+  }
+  if (msg.server_identifier() != server_identifier_) {
+    LOG(ERROR) << "Option server doesn't match";
+    return;
+  }
+  if (msg.transaction_id() != transaction_id_) {
+    LOG(ERROR) << "transaction id doesn't match";
+    return;
+  }
+  // A Nak message should contain the error message.
+  if (msg.error_message().size()) {
+    LOG(INFO) << "Received DHCP NAK message with the following error message: "
+              << msg.error_message();
+  }
+  // Set state variables upon receiving a valid Nak.
+  ResetStateVariables();
+
+  // TODO(nywang): Notify shill the DHCP failure.
   return;
+}
+
+bool DHCPV4::SendDiscover() {
+  LOG(INFO) << __func__;
+  DHCPMessage message;
+  DHCPMessage::InitRequest(&message);
+  message.SetMessageType(kDHCPMessageTypeDiscover);
+  message.SetClientHardwareAddress(hardware_address_);
+  uint32_t transaction_id =
+      static_cast<uint32_t>(
+      std::uniform_int_distribution<unsigned int>()(
+          random_engine_) % UINT32_MAX + 1);
+
+  message.SetTransactionID(transaction_id);
+  message.SetParameterRequestList(
+      std::vector<uint8_t>(kDefaultParameterRequestList,
+                           kDefaultParameterRequestList +
+                               sizeof(kDefaultParameterRequestList)));
+  ByteString packet;
+  if (!MakeRawPacket(message, &packet)) {
+    LOG(ERROR) << "Failed to serialize a DHCP discover message";
+    return false;
+  }
+  if (!SendRawPacket(packet)) {
+    LOG(ERROR) << "Failed to send a DHCP discover packet";
+    return false;
+  }
+
+  // Set state variables upon success.
+  state_ = State::SELECT;
+  transaction_id_ = transaction_id;
+  return true;
+}
+
+bool DHCPV4::SendRelease() {
+  LOG(INFO) << __func__;
+  DHCPMessage message;
+  DHCPMessage::InitRequest(&message);
+  message.SetMessageType(kDHCPMessageTypeRelease);
+  message.SetClientHardwareAddress(hardware_address_);
+  uint32_t transaction_id =
+      static_cast<uint32_t>(
+      std::uniform_int_distribution<unsigned int>()(
+          random_engine_) % UINT32_MAX + 1);
+
+  message.SetTransactionID(transaction_id);
+  message.SetServerIdentifier(server_identifier_);
+  ByteString packet;
+  if (!MakeRawPacket(message, &packet)) {
+    LOG(ERROR) << "Failed to serialize a DHCP discover message";
+    return false;
+  }
+  if (!SendRawPacket(packet)) {
+    LOG(ERROR) << "Failed to send a DHCP discover packet";
+    return false;
+  }
+  // Set state variables upon success.
+  ResetStateVariables();
+  return true;
 }
 
 bool DHCPV4::MakeRawPacket(const DHCPMessage& message, ByteString* output) {
@@ -249,9 +520,9 @@ bool DHCPV4::MakeRawPacket(const DHCPMessage& message, ByteString* output) {
   // Protocol.
   ip->protocol = IPPROTO_UDP;
   // Source IP address.
-  ip->saddr = htonl(from_);
+  ip->saddr = htonl(client_ip_);
   // Destination IP address.
-  ip->daddr = htonl(to_);
+  ip->daddr = htonl(server_ip_);
   // Total length, use udp packet length for pseudo header.
   ip->tot_len = udp->uh_ulen;
   // Calculate udp checksum based on:
@@ -286,6 +557,7 @@ bool DHCPV4::MakeRawPacket(const DHCPMessage& message, ByteString* output) {
 }
 
 bool DHCPV4::SendRawPacket(const ByteString& packet) {
+  LOG(INFO) << __func__;
   struct sockaddr_ll remote;
   memset(&remote, 0, sizeof(remote));
   remote.sll_family = AF_PACKET;
@@ -316,30 +588,49 @@ int DHCPV4::ValidatePacketHeader(const unsigned char* buffer, size_t len) {
   const size_t ip_header_len = static_cast<size_t>(ip->ihl) << 2;
   if (ip_header_len < kIPHeaderMinLength ||
       ip_header_len > kIPHeaderMaxLength) {
-    LOG(ERROR) << "Invalid Internet Header Length: "
+    LOG(ERROR) << "Invalid internet header length: "
                << ip_header_len << " bytes";
     return -1;
   }
-  if (ip->tot_len != len) {
-    LOG(ERROR) << "Invalid IP total length";
+  if (ntohs(ip->tot_len) != len) {
+    LOG(ERROR) << "Invalid IP total length: " << ntohs(ip->tot_len)
+               << " Real packet length: " << len;
     return -1;
   }
   // TODO(nywang): Validate other ip header fields.
 
   const struct udphdr* udp =
       reinterpret_cast<const struct udphdr*>(buffer + ip_header_len);
-  if (udp->uh_sport != htons(kDHCPServerPort) ||
-      udp->uh_dport != htons(kDHCPClientPort)) {
+  if (ntohs(udp->uh_sport) != kDHCPServerPort ||
+      ntohs(udp->uh_dport) != kDHCPClientPort) {
     LOG(ERROR) << "Invlaid UDP ports";
     return -1;
   }
-  if (udp->uh_ulen != len - ip_header_len) {
+  if (ntohs(udp->uh_ulen) != len - ip_header_len) {
     LOG(ERROR) << "Invalid UDP total length";
     return -1;
   }
   // TODO(nywang): Validate UDP checksum.
 
   return ip_header_len + sizeof(*udp);
+}
+
+void DHCPV4::RenewalTask() {
+  // TODO(nywang): Send unicast REQUEST for renewaling.
+}
+
+void DHCPV4::RebindTask() {
+  // TODO(nywang): Send broadcast REQUEST for rebinding.
+}
+
+const std::string DHCPV4::IPtoString(uint32_t ip) {
+  char buffer[INET_ADDRSTRLEN];
+  ip = htonl(ip);
+  const char* ip_str = inet_ntop(AF_INET, &ip, buffer, sizeof(buffer));
+  if (ip_str == NULL) {
+    return std::string("invalid ip address");
+  }
+  return std::string(ip_str);
 }
 
 }  // namespace dhcp_client

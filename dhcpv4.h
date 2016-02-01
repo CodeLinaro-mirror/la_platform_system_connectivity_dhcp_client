@@ -20,7 +20,9 @@
 #include <random>
 #include <string>
 
+#include <base/cancelable_callback.h>
 #include <base/macros.h>
+#include <base/memory/weak_ptr.h>
 #include <base/strings/stringprintf.h>
 #include <shill/net/byte_string.h>
 #include <shill/net/io_handler_factory_container.h>
@@ -53,15 +55,27 @@ class DHCPV4 : public DHCP {
   bool MakeRawPacket(const DHCPMessage& message, shill::ByteString* buffer);
   void OnReadError(const std::string& error_msg);
   void ParseRawPacket(shill::InputData* data);
+  // SendRequest is handled case by case.
+  bool SendDiscover();
+  bool SendRelease();
   bool SendRawPacket(const shill::ByteString& buffer);
   // Validate the IP and UDP header and return the total headers length.
   // Return -1 if any header is invalid.
   int ValidatePacketHeader(const unsigned char* buffer, size_t len);
+  void ResetStateVariables();
+
+  const std::string IPtoString(uint32_t ip);
 
   void HandleOffer(const DHCPMessage& msg);
   void HandleAck(const DHCPMessage& msg);
   void HandleNak(const DHCPMessage& msg);
 
+  // Handle the case that it is time for a renewal process.
+  void RenewalTask();
+  // Handle the case that the client didn't reiceive a timely
+  // renewal responese from server. Therefore it is time for
+  // a rebinding process.
+  void RebindTask();
   // Interface parameters.
   std::string interface_name_;
   shill::ByteString hardware_address_;
@@ -82,13 +96,24 @@ class DHCPV4 : public DHCP {
   EventDispatcherInterface* event_dispatcher_;
   shill::IOHandlerFactory *io_handler_factory_;
   std::unique_ptr<shill::IOHandler> input_handler_;
+  base::WeakPtrFactory<DHCPV4> weak_ptr_factory_;
 
   // DHCP state variables.
   State state_;
   uint32_t server_identifier_;
   uint32_t transaction_id_;
-  uint32_t from_;
-  uint32_t to_;
+  uint32_t offered_ip_address_;
+  uint32_t subnet_mask_;
+  // Client IP address.
+  // It can be either a bounded ip address or an INADDR_ANY constant.
+  uint32_t client_ip_;
+  // Server IP address.
+  // It can be either a bounded server address or an INADDR_BROADCAST constant.
+  uint32_t server_ip_;
+
+  // Timeout callbacks.
+  base::CancelableClosure renewal_task_callback_;
+  base::CancelableClosure rebind_task_callback_;
 
   // Socket used for sending and receiving DHCP messages.
   int socket_;

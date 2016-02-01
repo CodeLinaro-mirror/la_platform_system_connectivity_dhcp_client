@@ -23,10 +23,9 @@
 #include <brillo/variant_dictionary.h>
 
 #include "dhcp_client/event_dispatcher_interface.h"
+#include "dhcp_client/service.h"
 
 namespace dhcp_client {
-
-class Service;
 
 class Manager {
  public:
