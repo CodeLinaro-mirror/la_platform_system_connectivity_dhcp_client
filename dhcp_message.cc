@@ -96,6 +96,8 @@ DHCPMessage::DHCPMessage()
       ParserContext(new StringParser(), &domain_name_)));
   options_map_.insert(std::make_pair(kDHCPOptionVendorSpecificInformation,
       ParserContext(new ByteArrayParser(), &vendor_specific_info_)));
+  options_map_.insert(std::make_pair(kDHCPOptionInterfaceMTU,
+      ParserContext(new UInt16Parser(), &interface_mtu_)));
 }
 
 DHCPMessage::~DHCPMessage() {}

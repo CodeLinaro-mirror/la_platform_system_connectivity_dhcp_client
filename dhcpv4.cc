@@ -57,6 +57,7 @@ const size_t kIPHeaderMaxLength = 60;
 // DHCP parameters we request from server.
 const uint8_t kDefaultParameterRequestList[] = {
     kDHCPOptionSubnetMask,
+    kDHCPOptionInterfaceMTU,
     kDHCPOptionRouter,
     kDHCPOptionDNSServer,
     kDHCPOptionDomainName,
@@ -274,7 +275,14 @@ void DHCPV4::HandleOffer(const DHCPMessage& msg) {
     LOG(ERROR) << "Reject invalid subnet mask from server";
     return;
   }
-  LOG(INFO) << "Subnet mask: " << IPtoString(msg.subnet_mask());
+  LOG(INFO) << "Subnet Mask: " << IPtoString(msg.subnet_mask());
+
+  if (msg.interface_mtu() == 0) {
+    LOG(WARNING) << "Failed to get a valid Interface MTU from server";
+    // Shill will use a default MTU
+    // in case no MTU is provided by DHCP.
+  }
+  LOG(INFO) << "Interface MTU: " << msg.interface_mtu();
 
   // Accept this offer.
   LOG(INFO) << "Accept offer with ip: " << IPtoString(your_ip_address);
@@ -329,7 +337,14 @@ void DHCPV4::HandleAck(const DHCPMessage& msg) {
     LOG(ERROR) << "Reject invalid subnet mask from server";
     return;
   }
-  LOG(INFO) << "Subnet mask: " << IPtoString(msg.subnet_mask());
+  LOG(INFO) << "Subnet Mask: " << IPtoString(msg.subnet_mask());
+
+  if (msg.interface_mtu() == 0) {
+    LOG(WARNING) << "Failed to get a valid Interface MTU from server";
+    // Shill will use a default MTU
+    // in case no MTU is provided by DHCP.
+  }
+  LOG(INFO) << "Interface MTU: " << msg.interface_mtu();
 
   std::vector<uint32_t> router = msg.router();
   if (router.size() == 0) {
