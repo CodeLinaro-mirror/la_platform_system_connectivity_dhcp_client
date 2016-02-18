@@ -466,6 +466,8 @@ void DHCPMessage::InitRequest(DHCPMessage* message) {
   // Only firewire (IEEE 1394) and InfiniBand interfaces
   // require broadcast flag.
   message->flags_ =  0;
+  // Default value should be 0.
+  message->client_ip_address_ = 0;
   // Should be zero in client's messages.
   message->your_ip_address_ = 0;
   // Should be zero in client's messages.

@@ -55,8 +55,8 @@ class DHCPV4 : public DHCP {
   bool MakeRawPacket(const DHCPMessage& message, shill::ByteString* buffer);
   void OnReadError(const std::string& error_msg);
   void ParseRawPacket(shill::InputData* data);
-  // SendRequest is handled case by case.
   bool SendDiscover();
+  bool SendRequest();
   bool SendRelease();
   bool SendRawPacket(const shill::ByteString& buffer);
   // Validate the IP and UDP header and return the total headers length.

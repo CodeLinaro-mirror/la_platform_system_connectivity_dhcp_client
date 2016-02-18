@@ -276,36 +276,19 @@ void DHCPV4::HandleOffer(const DHCPMessage& msg) {
   }
   LOG(INFO) << "Subnet mask: " << IPtoString(msg.subnet_mask());
 
-
-  // Accept this offer, send request packet.
+  // Accept this offer.
   LOG(INFO) << "Accept offer with ip: " << IPtoString(your_ip_address);
-  DHCPMessage message;
-  DHCPMessage::InitRequest(&message);
-  message.SetMessageType(kDHCPMessageTypeRequest);
-  message.SetClientHardwareAddress(hardware_address_);
-  message.SetRequestedIpAddress(your_ip_address);
-  message.SetTransactionID(msg.transaction_id());
-  message.SetServerIdentifier(msg.server_identifier());
-  message.SetParameterRequestList(
-      std::vector<uint8_t>(kDefaultParameterRequestList,
-                           kDefaultParameterRequestList +
-                               sizeof(kDefaultParameterRequestList)));
-  ByteString packet;
-  if (!MakeRawPacket(message, &packet)) {
-    LOG(ERROR) << "Failed to serialize a DHCP request message";
-    return;
-  }
-  if (!SendRawPacket(packet)) {
-    LOG(ERROR) << "Failed to send a DHCP request packet";
-    return;
-  }
-  // Set state variables upon success.
-  state_ = State::REQUEST;
+  // Set states variables
   offered_ip_address_ = your_ip_address;
   server_identifier_ = msg.server_identifier();
   transaction_id_ = msg.transaction_id();
   subnet_mask_ = msg.subnet_mask();
-  return;
+
+  if (!SendRequest()) {
+    return;
+  }
+  // Set state upon success.
+  state_ = State::REQUEST;
 }
 
 void DHCPV4::HandleAck(const DHCPMessage& msg) {
@@ -398,7 +381,6 @@ void DHCPV4::HandleAck(const DHCPMessage& msg) {
   // TODO(nywang): Notify shill to configure the ip, gateway and DNS server.
   // TODO(nywang): Setup a udp socket for future unicast, so that kernel can
   // fill the ethernet header with gateway mac address for us.
-  return;
 }
 
 void DHCPV4::HandleNak(const DHCPMessage& msg) {
@@ -431,7 +413,6 @@ void DHCPV4::HandleNak(const DHCPMessage& msg) {
   ResetStateVariables();
 
   // TODO(nywang): Notify shill the DHCP failure.
-  return;
 }
 
 bool DHCPV4::SendDiscover() {
@@ -463,6 +444,41 @@ bool DHCPV4::SendDiscover() {
   // Set state variables upon success.
   state_ = State::SELECT;
   transaction_id_ = transaction_id;
+  return true;
+}
+
+bool DHCPV4::SendRequest() {
+  LOG(INFO) << __func__;
+  DHCPMessage message;
+  DHCPMessage::InitRequest(&message);
+  message.SetMessageType(kDHCPMessageTypeRequest);
+  message.SetClientHardwareAddress(hardware_address_);
+  if (state_ == State::BOUND ||
+      state_ == State::RENEW ||
+      state_ == State::REBIND) {
+    message.SetClientIPAddress(client_ip_);
+  }
+  if (state_ == State::SELECT || state_ == State::INIT_REBOOT) {
+    message.SetRequestedIpAddress(offered_ip_address_);
+  }
+  message.SetTransactionID(transaction_id_);
+  if (state_ == State::SELECT) {
+    message.SetServerIdentifier(server_identifier_);
+  }
+  message.SetParameterRequestList(
+      std::vector<uint8_t>(kDefaultParameterRequestList,
+                           kDefaultParameterRequestList +
+                               sizeof(kDefaultParameterRequestList)));
+  ByteString packet;
+  if (!MakeRawPacket(message, &packet)) {
+    LOG(ERROR) << "Failed to serialize a DHCP request message";
+    return false;
+  }
+  // TODO(nywang): Use unicast for renewal.
+  if (!SendRawPacket(packet)) {
+    LOG(ERROR) << "Failed to send a DHCP request packet";
+    return false;
+  }
   return true;
 }
 
@@ -616,11 +632,25 @@ int DHCPV4::ValidatePacketHeader(const unsigned char* buffer, size_t len) {
 }
 
 void DHCPV4::RenewalTask() {
-  // TODO(nywang): Send unicast REQUEST for renewaling.
+  LOG(INFO) << __func__;
+  if (state_ != State::BOUND) {
+    LOG(ERROR) << "Ingore renewal task";
+  }
+  if (!SendRequest()) {
+    return;
+  }
+  state_ = State::RENEW;
 }
 
 void DHCPV4::RebindTask() {
-  // TODO(nywang): Send broadcast REQUEST for rebinding.
+  LOG(INFO) << __func__;
+  if (state_ != State::RENEW) {
+    LOG(ERROR) << "Ingore rebind task";
+  }
+  if (!SendRequest()) {
+    return;
+  }
+  state_ = State::REBIND;
 }
 
 const std::string DHCPV4::IPtoString(uint32_t ip) {

@@ -33,6 +33,7 @@ class DHCP {
   // DHCP states.
   enum class State {
     INIT,
+    INIT_REBOOT,
     SELECT,
     REQUEST,
     BOUND,
