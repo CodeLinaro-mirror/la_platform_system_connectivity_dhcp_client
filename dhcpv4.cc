@@ -264,25 +264,9 @@ void DHCPV4::HandleOffer(const DHCPMessage& msg) {
   }
   LOG(INFO) << "Lease IP: " << IPtoString(your_ip_address);
 
-  uint32_t lease_time = msg.lease_time();
-  if (lease_time == 0) {
-    LOG(ERROR) << "Reject invalid lease time from server";
+  if (!ValidateOptions(msg)) {
     return;
   }
-  LOG(INFO) << "Lease Time: " << lease_time;
-
-  if (msg.subnet_mask() == 0) {
-    LOG(ERROR) << "Reject invalid subnet mask from server";
-    return;
-  }
-  LOG(INFO) << "Subnet Mask: " << IPtoString(msg.subnet_mask());
-
-  if (msg.interface_mtu() == 0) {
-    LOG(WARNING) << "Failed to get a valid Interface MTU from server";
-    // Shill will use a default MTU
-    // in case no MTU is provided by DHCP.
-  }
-  LOG(INFO) << "Interface MTU: " << msg.interface_mtu();
 
   // Accept this offer.
   LOG(INFO) << "Accept offer with ip: " << IPtoString(your_ip_address);
@@ -326,51 +310,14 @@ void DHCPV4::HandleAck(const DHCPMessage& msg) {
   }
   LOG(INFO) << "Lease IP: " << IPtoString(your_ip_address);
 
-  uint32_t lease_time = msg.lease_time();
-  if (lease_time == 0 && state_ == State::REQUEST) {
-    LOG(ERROR) << "Reject invalid lease time from server";
+  if (!ValidateOptions(msg)) {
     return;
-  }
-  LOG(INFO) << "Lease Time: " << lease_time;
-
-  if (msg.subnet_mask() != subnet_mask_) {
-    LOG(ERROR) << "Reject invalid subnet mask from server";
-    return;
-  }
-  LOG(INFO) << "Subnet Mask: " << IPtoString(msg.subnet_mask());
-
-  if (msg.interface_mtu() == 0) {
-    LOG(WARNING) << "Failed to get a valid Interface MTU from server";
-    // Shill will use a default MTU
-    // in case no MTU is provided by DHCP.
-  }
-  LOG(INFO) << "Interface MTU: " << msg.interface_mtu();
-
-  std::vector<uint32_t> router = msg.router();
-  if (router.size() == 0) {
-    LOG(ERROR) << "Failed to get default gateway address from DHCP Ack";
-    return;
-  }
-  LOG(INFO) << "Routers:";
-  for (uint32_t ip : router) {
-    LOG(INFO) << IPtoString(ip);
-  }
-
-  std::vector<uint32_t> dns_server = msg.dns_server();
-  if (dns_server.size() == 0) {
-    LOG(WARNING) << "Failed to get DNS server address from DHCP Ack";
-    // Shill will use Google DNS server
-    // in case no DNS server is provided by DHCP.
-  } else {
-    LOG(INFO) << "DNS Server:";
-    for (uint32_t ip : dns_server) {
-      LOG(INFO) << IPtoString(ip);
-    }
   }
 
   // TODO(nywang): Validate the ip address using ARP.
   // TODO(nywang): Validate the gateway address using ARP.
   // Accept the ACK.
+  uint32_t lease_time = msg.lease_time();
   uint32_t renewal_time = lease_time * kRenewalTimePercentage / 100;
   uint32_t rebinding_time = lease_time * kRebindTimePercentage / 100;
   // Override the renewal time or rebinding time if ACK specifies the value.
@@ -609,6 +556,51 @@ bool DHCPV4::SendRawPacket(const ByteString& packet) {
   if (result != packet.GetLength()) {
     PLOG(ERROR) << "Socket sento failed";
     return false;
+  }
+  return true;
+}
+
+bool DHCPV4::ValidateOptions(const DHCPMessage& msg) {
+  uint32_t lease_time = msg.lease_time();
+  if (lease_time == 0) {
+    LOG(ERROR) << "Reject invalid lease time";
+    return false;
+  }
+  LOG(INFO) << "Lease Time: " << lease_time;
+
+  if (msg.subnet_mask() == 0) {
+    LOG(ERROR) << "Reject invalid subnet mask";
+    return false;
+  }
+  LOG(INFO) << "Subnet Mask: " << IPtoString(msg.subnet_mask());
+
+  if (msg.interface_mtu() == 0) {
+    LOG(WARNING) << "Failed to get a valid Interface MTU";
+    // Shill will use a default MTU
+    // in case no MTU is provided by DHCP.
+  }
+  LOG(INFO) << "Interface MTU: " << msg.interface_mtu();
+
+  std::vector<uint32_t> router = msg.router();
+  if (router.size() == 0) {
+    LOG(ERROR) << "Failed to get default gateway address";
+    return false;
+  }
+  LOG(INFO) << "Routers:";
+  for (uint32_t ip : router) {
+    LOG(INFO) << IPtoString(ip);
+  }
+
+  std::vector<uint32_t> dns_server = msg.dns_server();
+  if (dns_server.size() == 0) {
+    LOG(WARNING) << "Failed to get DNS server address";
+    // Shill will use Google DNS server
+    // in case no DNS server is provided by DHCP.
+  } else {
+    LOG(INFO) << "DNS Server:";
+    for (uint32_t ip : dns_server) {
+      LOG(INFO) << IPtoString(ip);
+    }
   }
   return true;
 }

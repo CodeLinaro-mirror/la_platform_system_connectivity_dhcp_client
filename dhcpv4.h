@@ -62,6 +62,7 @@ class DHCPV4 : public DHCP {
   // Validate the IP and UDP header and return the total headers length.
   // Return -1 if any header is invalid.
   int ValidatePacketHeader(const unsigned char* buffer, size_t len);
+  bool ValidateOptions(const DHCPMessage& msg);
   void ResetStateVariables();
 
   const std::string IPtoString(uint32_t ip);
