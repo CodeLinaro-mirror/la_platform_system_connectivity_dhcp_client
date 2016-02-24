@@ -33,6 +33,7 @@
 
 #include "dhcp_client/dhcp_message.h"
 #include "dhcp_client/dhcp_options.h"
+#include "dhcp_client/file_io.h"
 
 using base::Bind;
 using base::Unretained;
@@ -45,9 +46,11 @@ namespace {
 // UDP port numbers for DHCP.
 const uint16_t kDHCPServerPort = 67;
 const uint16_t kDHCPClientPort = 68;
-/* Renewal time in terms of lease duration percentage. */
+// Max length of a DHCP message.
+const size_t kDHCPMessageMaxLength = 548;
+// Renewal time in terms of lease duration percentage.
 const uint32_t kRenewalTimePercentage = 50;
-/* Rebinding time in terms of lease duration percentage. */
+// Rebinding time in terms of lease duration percentage.
 const uint32_t kRebindTimePercentage = 87;
 const int kInvalidSocketDescriptor = -1;
 // RFC 791: the minimum value for a correct header is 20 octets.
@@ -81,6 +84,10 @@ const sock_filter dhcp_bpf_filter[] = {
 
 const int dhcp_bpf_filter_len =
     sizeof(dhcp_bpf_filter) / sizeof(dhcp_bpf_filter[0]);
+
+// TODO(nywang): find a place for the lease file.
+const char kIPV4LeaseFilePathFormat[] =
+      "/tmp/lease-ipv4-%s.conf";
 }  // namespace
 
 DHCPV4::DHCPV4(const std::string& interface_name,
@@ -167,6 +174,20 @@ void DHCPV4::ParseRawPacket(shill::InputData* data) {
   }
 }
 
+bool DHCPV4::WriteLease() {
+    std::string lease_file =
+        base::StringPrintf(kIPV4LeaseFilePathFormat, network_id_.c_str());
+    LOG(INFO) << "Write lease to file";
+    shill::ByteString lease =
+        ByteString(reinterpret_cast<unsigned char*>(&offered_ip_address_),
+                   sizeof(uint32_t));
+    if (!FileIO::GetInstance()->Write(lease_file, lease)) {
+      LOG(ERROR) << "Failed to write lease to file";
+      return false;
+    }
+    return true;
+}
+
 void DHCPV4::OnReadError(const std::string& error_msg) {
   LOG(INFO) << __func__;
 }
@@ -179,10 +200,38 @@ bool DHCPV4::Start() {
       socket_,
       Bind(&DHCPV4::ParseRawPacket, Unretained(this)),
       Bind(&DHCPV4::OnReadError, Unretained(this))));
-  // TODO(nywang): use existing configuration from persistent storage
+  if (!network_id_.empty() && ReadLease()) {
+    state_ = State::INIT_REBOOT;
+    LOG(INFO) << "Start from INIT_REBOOT state";
+    if (!SendRequest()) {
+      ResetStateVariables();
+      return false;
+    }
+    state_ = State::REBOOT;
+    return true;
+  }
   if (!SendDiscover()) {
     return false;
   }
+  return true;
+}
+
+bool DHCPV4::ReadLease() {
+  std::string lease_file =
+      base::StringPrintf(kIPV4LeaseFilePathFormat, network_id_.c_str());
+  if (!FileIO::GetInstance()->PathExists(lease_file)) {
+    LOG(INFO) << "Lease file does not exist";
+    return false;
+  }
+  ByteString config;
+  if (!FileIO::GetInstance()->Read(lease_file, &config)) {
+    LOG(ERROR) << "Failed to read lease file";
+  }
+  transaction_id_ = static_cast<uint32_t>(
+      std::uniform_int_distribution<unsigned int>()
+      (random_engine_) % UINT32_MAX + 1);
+  offered_ip_address_ =
+      *reinterpret_cast<const uint32_t*>(config.GetConstData());
   return true;
 }
 
@@ -296,6 +345,9 @@ void DHCPV4::HandleAck(const DHCPMessage& msg) {
     LOG(ERROR) << "Option server identifier is missing";
     return;
   }
+  if (state_ == State::REBOOT) {
+    server_identifier_ = msg.server_identifier();
+  }
   if (msg.server_identifier() != server_identifier_) {
     LOG(ERROR) << "Option server doesn't match";
     return;
@@ -340,6 +392,10 @@ void DHCPV4::HandleAck(const DHCPMessage& msg) {
   state_ = State::BOUND;
   client_ip_ = offered_ip_address_;
   server_ip_ = server_identifier_;
+  // Write lease to persistent stotrage.
+  if (!network_id_.empty()) {
+    WriteLease();
+  }
   // TODO(nywang): Notify shill to configure the ip, gateway and DNS server.
   // TODO(nywang): Setup a udp socket for future unicast, so that kernel can
   // fill the ethernet header with gateway mac address for us.
