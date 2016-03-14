@@ -20,6 +20,8 @@
 #include <base/callback_forward.h>
 #include <brillo/daemons/dbus_daemon.h>
 
+#include "dhcp_client/control_interface.h"
+
 namespace dhcp_client {
 
 class Daemon : public brillo::Daemon {
@@ -33,6 +35,8 @@ class Daemon : public brillo::Daemon {
 
  private:
   base::Closure startup_callback_;
+
+  std::unique_ptr<ControlInterface> control_interface_;
 
   DISALLOW_COPY_AND_ASSIGN(Daemon);
 };

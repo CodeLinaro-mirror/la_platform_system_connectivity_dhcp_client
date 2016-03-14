@@ -18,7 +18,9 @@
 
 #include <string>
 
+#include "dhcp_client/control_interface.h"
 #include "dhcp_client/device_info.h"
+#include "dhcp_client/manager.h"
 
 using std::string;
 
@@ -41,6 +43,7 @@ Service::Service(Manager* manager,
                  const brillo::VariantDictionary& configs)
     : manager_(manager),
       identifier_(service_identifier),
+      adaptor_(manager->control_interface()->CreateServiceAdaptor(this)),
       event_dispatcher_(event_dispatcher),
       type_(DHCP::SERVICE_TYPE_IPV4),
       request_hostname_(false),
@@ -49,19 +52,22 @@ Service::Service(Manager* manager,
       request_na_(false),
       request_pd_(false) {
   ParseConfigs(configs);
+  event_dispatcher_->PostTask(Bind(&Service::Start, Unretained(this)));
 }
 
 Service::~Service() {
-  Stop();
+  if (state_machine_ipv4_) {
+    Stop();
+  }
 }
 
-bool Service::Start() {
+void Service::Start() {
   if (!DeviceInfo::GetInstance()->GetDeviceInfo(interface_name_,
                                                 &hardware_address_,
                                                 &interface_index_)) {
     LOG(ERROR) << "Unable to get interface information for: "
                << interface_name_;
-    return false;
+    return;
   }
 
   if (type_ == DHCP::SERVICE_TYPE_IPV4 ||
@@ -83,7 +89,7 @@ bool Service::Start() {
     state_machine_ipv4_->Start();
   }
   // TODO(nywang): Start DHCP state machine for IPV6.
-  return true;
+  return;
 }
 
 void Service::Stop() {

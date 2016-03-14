@@ -117,7 +117,9 @@ DHCPV4::DHCPV4(const std::string& interface_name,
 }
 
 DHCPV4::~DHCPV4() {
-  Stop();
+  if (socket_ != kInvalidSocketDescriptor) {
+    Stop();
+  }
 }
 
 void DHCPV4::ResetStateVariables() {
@@ -242,6 +244,7 @@ void DHCPV4::Stop() {
   }
   if (socket_ != kInvalidSocketDescriptor) {
     sockets_->Close(socket_);
+    socket_ = kInvalidSocketDescriptor;
   }
 }
 
@@ -515,11 +518,11 @@ bool DHCPV4::SendRelease() {
   message.SetServerIdentifier(server_identifier_);
   ByteString packet;
   if (!MakeRawPacket(message, &packet)) {
-    LOG(ERROR) << "Failed to serialize a DHCP discover message";
+    LOG(ERROR) << "Failed to serialize a DHCP release message";
     return false;
   }
   if (!SendRawPacket(packet)) {
-    LOG(ERROR) << "Failed to send a DHCP discover packet";
+    LOG(ERROR) << "Failed to send a DHCP release packet";
     return false;
   }
   // Set state variables upon success.

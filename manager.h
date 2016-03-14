@@ -23,24 +23,33 @@
 #include <brillo/variant_dictionary.h>
 
 #include "dhcp_client/event_dispatcher_interface.h"
+#include "dhcp_client/manager_adaptor_interface.h"
 #include "dhcp_client/service.h"
 
 namespace dhcp_client {
 
+class ControlInterface;
+
 class Manager {
  public:
-  Manager();
+  // Register this object to the RPC interface asynchronously.
+  void RegisterAsync(const base::Callback<void(bool)>&
+                     completion_callback);
+  explicit Manager(ControlInterface* control_interface);
   virtual ~Manager();
 
   scoped_refptr<Service> StartService(const brillo::VariantDictionary& configs);
 
   bool StopService(const scoped_refptr<Service>& service);
+  ControlInterface* control_interface() const { return control_interface_; }
 
  private:
+  ControlInterface* control_interface_;
   int service_identifier_;
   std::unique_ptr<EventDispatcherInterface> event_dispatcher_;
   std::vector<scoped_refptr<Service>> services_;
 
+  std::unique_ptr<ManagerAdaptorInterface> adaptor_;
   DISALLOW_COPY_AND_ASSIGN(Manager);
 };
 

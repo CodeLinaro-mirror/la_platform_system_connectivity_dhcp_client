@@ -26,6 +26,7 @@
 #include "dhcp_client/dhcp.h"
 #include "dhcp_client/dhcpv4.h"
 #include "dhcp_client/event_dispatcher_interface.h"
+#include "dhcp_client/service_adaptor_interface.h"
 #include "shill/net/byte_string.h"
 
 namespace dhcp_client {
@@ -40,13 +41,16 @@ class Service : public base::RefCounted<Service> {
           const brillo::VariantDictionary& configs);
 
   virtual ~Service();
-  bool Start();
+  void Start();
   void Stop();
+  ServiceAdaptorInterface* adaptor() const { return adaptor_.get(); }
+  int identifier() { return identifier_; }
 
  private:
   Manager* manager_;
   // Indentifier number of this service.
   int identifier_;
+  std::unique_ptr<ServiceAdaptorInterface> adaptor_;
   EventDispatcherInterface* event_dispatcher_;
   // Interface parameters.
   std::string interface_name_;

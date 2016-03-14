@@ -18,15 +18,23 @@
 #include "dhcp_client/service.h"
 
 #include "dhcp_client/message_loop_event_dispatcher.h"
+#include "dhcp_client/control_interface.h"
 
 namespace dhcp_client {
 
-Manager::Manager()
-    : service_identifier_(0),
-      event_dispatcher_(new MessageLoopEventDispatcher()) {
+Manager::Manager(ControlInterface* control_interface)
+    : control_interface_(control_interface),
+      service_identifier_(0),
+      event_dispatcher_(new MessageLoopEventDispatcher()),
+      adaptor_(control_interface->CreateManagerAdaptor(this)) {
 }
 
 Manager::~Manager() {}
+
+void Manager::RegisterAsync(
+    const base::Callback<void(bool)>& completion_callback) {
+  adaptor_->RegisterAsync(completion_callback);
+}
 
 scoped_refptr<Service> Manager::StartService(
     const brillo::VariantDictionary& configs) {

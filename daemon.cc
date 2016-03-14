@@ -21,6 +21,8 @@
 #include <base/logging.h>
 #include <base/run_loop.h>
 
+#include <dhcp_client/dbus/dbus_control.h>
+
 namespace dhcp_client {
 
 Daemon::Daemon(const base::Closure& startup_callback)
@@ -32,6 +34,9 @@ int Daemon::OnInit() {
   if (return_code != EX_OK) {
     return return_code;
   }
+
+  control_interface_.reset(new DBusControl());
+  control_interface_->Init();
 
   startup_callback_.Run();
 

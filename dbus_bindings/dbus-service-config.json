@@ -1,0 +1,6 @@
+{
+  "service_name": "org.chromium.dhcp_client",
+  "object_manager": {
+    "object_path": "/org/chromium/dhcp_client"
+  }
+}

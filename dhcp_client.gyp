@@ -40,9 +40,26 @@
   },
 
   'targets': [
+   {
+      'target_name': 'dhcp_client-adaptors',
+      'type': 'none',
+      'variables': {
+        'dbus_adaptors_out_dir': 'include/dbus_bindings',
+        'dbus_xml_extension': 'dbus-xml',
+      },
+      'sources': [
+        'dbus_bindings/org.chromium.dhcp_client.Manager.dbus-xml',
+        'dbus_bindings/org.chromium.dhcp_client.Service.dbus-xml',
+      ],
+      'includes': ['../../../../platform2/common-mk/generate-dbus-adaptors.gypi'],
+    },
+
     {
       'target_name': 'libdhcp_client',
       'type': 'static_library',
+      'dependencies': [
+        'dhcp_client-adaptors',
+      ],
       'variables': {
         'exported_deps': [
         ],
@@ -57,6 +74,9 @@
       },
       'sources': [
         'daemon.cc',
+        'dbus/dbus_control.cc',
+        'dbus/manager_dbus_adaptor.cc',
+        'dbus/service_dbus_adaptor.cc',
         'device_info.cc',
         'dhcp_message.cc',
         'dhcp_options_parser.cc',
