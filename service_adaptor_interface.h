@@ -19,6 +19,8 @@
 
 #include <string>
 
+#include <brillo/variant_dictionary.h>
+
 #include "dhcp_client/rpc_interface.h"
 
 namespace dhcp_client {
@@ -29,6 +31,8 @@ class ServiceAdaptorInterface {
  public:
   virtual ~ServiceAdaptorInterface() {}
   virtual RPCObjectIdentifier GetRpcObjectIdentifier() = 0;
+  virtual void EmitEvent(const std::string& reason,
+                         const brillo::VariantDictionary& configs) = 0;
 };
 
 }  // namespace dhcp_client

@@ -3,6 +3,7 @@
 <node xmlns:tp="http://telepathy.freedesktop.org/wiki/DbusSpec#extensions-v0">
   <interface name="org.chromium.dhcp_client.Service">
     <signal name="Event">
+      <arg name="reason" type="s"/>
       <arg name = "configuration" type="a{sv}"/>
     </signal>
   </interface>

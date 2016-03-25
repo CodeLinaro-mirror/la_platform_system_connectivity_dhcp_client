@@ -27,7 +27,8 @@ namespace dhcp_client {
 
 class Service;
 
-class ServiceDBusAdaptor : public org::chromium::dhcp_client::ServiceInterface,
+class ServiceDBusAdaptor : public org::chromium::dhcp_client::ServiceAdaptor,
+                           public org::chromium::dhcp_client::ServiceInterface,
                            public ServiceAdaptorInterface {
  public:
   ServiceDBusAdaptor(const scoped_refptr<dbus::Bus>& bus,
@@ -37,7 +38,8 @@ class ServiceDBusAdaptor : public org::chromium::dhcp_client::ServiceInterface,
 
   // Implementation of ServiceAdaptorInterface.
   RPCObjectIdentifier GetRpcObjectIdentifier() override;
-  // TODO(nywang): implement signal 'Event'
+  void EmitEvent(const std::string& reason,
+                 const brillo::VariantDictionary& configs) override;
 
  private:
   org::chromium::dhcp_client::ServiceAdaptor adaptor_;
