@@ -59,6 +59,9 @@ class DHCPV4 : public DHCP {
   void ArpProbeReplyTimeoutTask();
   void CheckIpCollision();
   bool CreateRawSocket();
+  bool CreateUdpSocket();
+  bool HasALease();
+  bool MakePacket(const DHCPMessage& message, shill::ByteString* buffer);
   bool MakeRawPacket(const DHCPMessage& message, shill::ByteString* buffer);
   void OnReadError(const std::string& error_msg);
   void ParseRawPacket(shill::InputData* data);
@@ -67,7 +70,8 @@ class DHCPV4 : public DHCP {
   bool SendDiscover();
   bool SendRequest();
   bool SendRelease();
-  bool SendRawPacket(const shill::ByteString& buffer);
+  bool SendBroadcastPacket(const shill::ByteString& buffer);
+  bool SendUnicastPacket(const shill::ByteString& buffer);
   // Validate the IP and UDP header and return the total headers length.
   // Return -1 if any header is invalid.
   int ValidatePacketHeader(const unsigned char* buffer, size_t len);
@@ -148,7 +152,9 @@ class DHCPV4 : public DHCP {
   base::CancelableClosure arp_probe_reply_timeout_task_callback_;
 
   // Socket used for sending and receiving DHCP messages.
-  int socket_;
+  int raw_socket_;
+  // Socket used for sending unicast DHCP messages.
+  int udp_socket_;
   // Helper class with wrapped socket relavent functions.
   std::unique_ptr<shill::Sockets> sockets_;
 
