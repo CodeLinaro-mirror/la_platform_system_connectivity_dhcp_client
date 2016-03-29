@@ -53,7 +53,6 @@
       ],
       'includes': ['../../../../platform2/common-mk/generate-dbus-adaptors.gypi'],
     },
-
     {
       'target_name': 'libdhcp_client',
       'type': 'static_library',
@@ -95,6 +94,28 @@
       'sources': [
         'main.cc',
       ],
+    },
+    # dhcp client library generated headers. Used by other daemons to
+    # interact with dhcp client.
+    {
+      'target_name': 'libdhcp_client-client-headers',
+      'type': 'none',
+      'actions': [
+        {
+          'action_name': 'libdhcp_client-client-dbus-proxies',
+          'variables': {
+            'dbus_service_config': 'dbus_bindings/dbus-service-config.json',
+            'proxy_output_file': 'include/dhcp_client/dbus-proxies.h',
+            'mock_output_file': 'include/dhcp_client/dbus-proxy-mocks.h',
+            'proxy_path_in_mocks': 'dhcp_client/dbus-proxies.h',
+          },
+          'sources': [
+            'dbus_bindings/org.chromium.dhcp_client.Manager.dbus-xml',
+            'dbus_bindings/org.chromium.dhcp_client.Service.dbus-xml',
+          ],
+          'includes': ['../../../../platform2/common-mk/generate-dbus-proxies.gypi'],
+        },
+      ]
     },
   ],
   'conditions': [

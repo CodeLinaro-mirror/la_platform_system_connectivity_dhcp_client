@@ -36,7 +36,8 @@ ServiceDBusAdaptor::ServiceDBusAdaptor(
     const scoped_refptr<dbus::Bus>& bus,
     ExportedObjectManager* object_manager,
     Service* service)
-    : adaptor_(this),
+    : org::chromium::dhcp_client::ServiceAdaptor(this),
+      adaptor_(this),
       object_path_(
           base::StringPrintf("%s/services/%d",
                              ManagerAdaptor::GetObjectPath().value().c_str(),
@@ -49,6 +50,12 @@ ServiceDBusAdaptor::ServiceDBusAdaptor(
 }
 
 ServiceDBusAdaptor::~ServiceDBusAdaptor() {}
+
+void ServiceDBusAdaptor::EmitEvent(const std::string& reason,
+                                   const brillo::VariantDictionary& configs) {
+  SendEventSignal(reason, configs);
+}
+
 
 RPCObjectIdentifier ServiceDBusAdaptor::GetRpcObjectIdentifier() {
   return object_path_;

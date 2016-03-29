@@ -72,7 +72,8 @@ void Service::Start() {
 
   if (type_ == DHCP::SERVICE_TYPE_IPV4 ||
       type_ == DHCP::SERVICE_TYPE_BOTH) {
-    state_machine_ipv4_.reset(new DHCPV4(interface_name_,
+    state_machine_ipv4_.reset(new DHCPV4(adaptor(),
+                                         interface_name_,
                                          hardware_address_,
                                          interface_index_,
                                          network_id_,
