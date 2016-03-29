@@ -30,10 +30,12 @@
 
 #include <base/bind.h>
 #include <base/logging.h>
+#include <brillo/variant_dictionary.h>
 
 #include "dhcp_client/dhcp_message.h"
 #include "dhcp_client/dhcp_options.h"
 #include "dhcp_client/file_io.h"
+#include "dhcp_client/service_adaptor_interface.h"
 
 using base::Bind;
 using base::Unretained;
@@ -88,9 +90,27 @@ const int dhcp_bpf_filter_len =
 // TODO(nywang): find a place for the lease file.
 const char kIPV4LeaseFilePathFormat[] =
       "/tmp/lease-ipv4-%s.conf";
+
+// TODO(nywang): These constant will be moved to:
+// <dbus/dhcp_client/dbus-constants.h>
+// In this way shill can include this header and parse
+// the messages.
+
+const char kConfigurationKeyDNS[] = "DomainNameServers";
+const char kConfigurationKeyDomainName[] = "DomainName";
+const char kConfigurationKeyIPAddress[] = "IPAddress";
+const char kConfigurationKeyMTU[] = "InterfaceMTU";
+const char kConfigurationKeyRouters[] = "Routers";
+const char kConfigurationKeyVendorEncapsulatedOptions[] =
+    "VendorEncapsulatedOptions";
+const char kConfigurationKeySubnetCIDR[] = "SubnetCIDR";
+const char kReasonBound[] = "BOUND";
+const char kReasonFail[] = "FAIL";
+const char kReasonNak[] = "NAK";
 }  // namespace
 
-DHCPV4::DHCPV4(const std::string& interface_name,
+DHCPV4::DHCPV4(ServiceAdaptorInterface* adaptor,
+               const std::string& interface_name,
                const ByteString& hardware_address,
                unsigned int interface_index,
                const std::string& network_id,
@@ -98,7 +118,8 @@ DHCPV4::DHCPV4(const std::string& interface_name,
                bool arp_gateway,
                bool unicast_arp,
                EventDispatcherInterface* event_dispatcher)
-    : interface_name_(interface_name),
+    : adaptor_(adaptor),
+      interface_name_(interface_name),
       hardware_address_(hardware_address),
       interface_index_(interface_index),
       network_id_(network_id),
@@ -127,7 +148,6 @@ void DHCPV4::ResetStateVariables() {
   server_identifier_ = 0;
   transaction_id_ = 0;
   offered_ip_address_ = 0;
-  subnet_mask_ = 0;
   client_ip_ = INADDR_ANY;
   server_ip_ = INADDR_BROADCAST;
 }
@@ -207,6 +227,7 @@ bool DHCPV4::Start() {
     LOG(INFO) << "Start from INIT_REBOOT state";
     if (!SendRequest()) {
       ResetStateVariables();
+      EmitEvent(kReasonFail);
       return false;
     }
     state_ = State::REBOOT;
@@ -326,7 +347,6 @@ void DHCPV4::HandleOffer(const DHCPMessage& msg) {
   offered_ip_address_ = your_ip_address;
   server_identifier_ = msg.server_identifier();
   transaction_id_ = msg.transaction_id();
-  subnet_mask_ = msg.subnet_mask();
 
   if (!SendRequest()) {
     return;
@@ -395,11 +415,19 @@ void DHCPV4::HandleAck(const DHCPMessage& msg) {
   state_ = State::BOUND;
   client_ip_ = offered_ip_address_;
   server_ip_ = server_identifier_;
+  // Set the option parameters.
+  subnet_mask_ = msg.subnet_mask();
+  interface_mtu_ = msg.interface_mtu();
+  router_ = msg.router();
+  dns_server_ = msg.dns_server();
+  vendor_specific_info_ = msg.vendor_specific_info();
+  domain_name_ = msg.domain_name();
   // Write lease to persistent stotrage.
   if (!network_id_.empty()) {
     WriteLease();
   }
-  // TODO(nywang): Notify shill to configure the ip, gateway and DNS server.
+  // Send the DHCP configuration to Shill.
+  EmitEvent(kReasonBound);
   // TODO(nywang): Setup a udp socket for future unicast, so that kernel can
   // fill the ethernet header with gateway mac address for us.
 }
@@ -430,10 +458,11 @@ void DHCPV4::HandleNak(const DHCPMessage& msg) {
     LOG(INFO) << "Received DHCP NAK message with the following error message: "
               << msg.error_message();
   }
+
   // Set state variables upon receiving a valid Nak.
   ResetStateVariables();
 
-  // TODO(nywang): Notify shill the DHCP failure.
+  EmitEvent(kReasonNak);
 }
 
 bool DHCPV4::SendDiscover() {
@@ -717,6 +746,32 @@ void DHCPV4::RebindTask() {
     return;
   }
   state_ = State::REBIND;
+}
+
+void DHCPV4::EmitEvent(const std::string& reason) {
+  brillo::VariantDictionary configs;
+  if (reason == kReasonBound) {
+    configs.emplace(kConfigurationKeyIPAddress, client_ip_);
+    configs.emplace(kConfigurationKeyMTU, interface_mtu_);
+    configs.emplace(kConfigurationKeyRouters, router_);
+    configs.emplace(kConfigurationKeyDNS, dns_server_);
+    configs.emplace(kConfigurationKeyVendorEncapsulatedOptions,
+                    vendor_specific_info_);
+    configs.emplace(kConfigurationKeyDomainName, domain_name_);
+    uint32_t subnet_cidr = MasktoCIDR(subnet_mask_);
+    configs.emplace(kConfigurationKeySubnetCIDR, subnet_cidr);
+  }
+  adaptor_->EmitEvent(reason, configs);
+}
+
+uint32_t DHCPV4::MasktoCIDR(uint32_t subnet_mask) {
+  subnet_mask = ~subnet_mask;
+  uint32_t count = 0;
+  while (subnet_mask & 1) {
+    count++;
+    subnet_mask = subnet_mask >> 1;
+  }
+  return 32 - count;
 }
 
 const std::string DHCPV4::IPtoString(uint32_t ip) {

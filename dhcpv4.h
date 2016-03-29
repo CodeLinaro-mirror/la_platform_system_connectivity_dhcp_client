@@ -34,9 +34,12 @@
 
 namespace dhcp_client {
 
+class ServiceAdaptorInterface;
+
 class DHCPV4 : public DHCP {
  public:
-  DHCPV4(const std::string& interface_name,
+  DHCPV4(ServiceAdaptorInterface* adaptor,
+         const std::string& interface_name,
          const shill::ByteString& hardware_address,
          unsigned int interface_index,
          const std::string& network_id,
@@ -67,6 +70,8 @@ class DHCPV4 : public DHCP {
   bool ValidateOptions(const DHCPMessage& msg);
   void ResetStateVariables();
 
+  // Util functions.
+  uint32_t MasktoCIDR(uint32_t subnet_mask);
   const std::string IPtoString(uint32_t ip);
 
   void HandleOffer(const DHCPMessage& msg);
@@ -79,6 +84,11 @@ class DHCPV4 : public DHCP {
   // renewal responese from server. Therefore it is time for
   // a rebinding process.
   void RebindTask();
+
+  // Emit events through RPC adaptor
+  void EmitEvent(const std::string& reason);
+  // Serivce RPC adaptor
+  ServiceAdaptorInterface* adaptor_;
   // Interface parameters.
   std::string interface_name_;
   shill::ByteString hardware_address_;
@@ -113,6 +123,16 @@ class DHCPV4 : public DHCP {
   // Server IP address.
   // It can be either a bounded server address or an INADDR_BROADCAST constant.
   uint32_t server_ip_;
+  // Interface mtu.
+  uint16_t interface_mtu_;
+  // Aka Default Gateway.
+  std::vector<uint32_t> router_;
+  // Domain Name Servers.
+  std::vector<uint32_t> dns_server_;
+  // Vendor specific information.
+  shill::ByteString vendor_specific_info_;
+  // Domain name.
+  std::string domain_name_;
 
   // Timeout callbacks.
   base::CancelableClosure renewal_task_callback_;
