@@ -65,6 +65,7 @@ const size_t kIPHeaderMaxLength = 60;
 const uint8_t kDefaultParameterRequestList[] = {
     kDHCPOptionSubnetMask,
     kDHCPOptionInterfaceMTU,
+    kDHCPOptionBroadcastAddr,
     kDHCPOptionRouter,
     kDHCPOptionDNSServer,
     kDHCPOptionDomainName,
@@ -101,6 +102,8 @@ const char kIPV4LeaseFilePathFormat[] =
 // In this way shill can include this header and parse
 // the messages.
 
+const char kConfigurationKeyBroadcastAddress[] =
+    "BroadcastAddress";
 const char kConfigurationKeyDNS[] = "DomainNameServers";
 const char kConfigurationKeyDomainName[] = "DomainName";
 const char kConfigurationKeyIPAddress[] = "IPAddress";
@@ -429,6 +432,7 @@ void DHCPV4::HandleAck(const DHCPMessage& msg) {
   // Set the option parameters.
   subnet_mask_ = msg.subnet_mask();
   interface_mtu_ = msg.interface_mtu();
+  broadcast_address = msg.broadcast_address();
   router_ = msg.router();
   dns_server_ = msg.dns_server();
   vendor_specific_info_ = msg.vendor_specific_info();
@@ -744,16 +748,23 @@ bool DHCPV4::ValidateOptions(const DHCPMessage& msg) {
     // Shill will use a default MTU
     // in case no MTU is provided by DHCP.
   }
-  LOG(INFO) << "Interface MTU: " << msg.interface_mtu();
+  DLOG(INFO) << "Interface MTU: " << msg.interface_mtu();
+
+  if (msg.broadcast_address() == 0) {
+    LOG(WARNING) << "Failed to get a valid Broadcast Address";
+    // Shill will use a default broadcast address
+    // in case no broadcast address is provided by DHCP.
+  }
+  DLOG(INFO) << "Broadcast Address: " << IPtoString(msg.broadcast_address());
 
   std::vector<uint32_t> router = msg.router();
   if (router.size() == 0) {
     LOG(ERROR) << "Failed to get default gateway address";
     return false;
   }
-  LOG(INFO) << "Routers:";
+  DLOG(INFO) << "Routers:";
   for (uint32_t ip : router) {
-    LOG(INFO) << IPtoString(ip);
+    DLOG(INFO) << IPtoString(ip);
   }
 
   std::vector<uint32_t> dns_server = msg.dns_server();
@@ -762,9 +773,9 @@ bool DHCPV4::ValidateOptions(const DHCPMessage& msg) {
     // Shill will use Google DNS server
     // in case no DNS server is provided by DHCP.
   } else {
-    LOG(INFO) << "DNS Server:";
+    DLOG(INFO) << "DNS Server:";
     for (uint32_t ip : dns_server) {
-      LOG(INFO) << IPtoString(ip);
+      DLOG(INFO) << IPtoString(ip);
     }
   }
   return true;
@@ -830,6 +841,7 @@ void DHCPV4::EmitEvent(const std::string& reason) {
   if (reason == kReasonBound) {
     configs.emplace(kConfigurationKeyIPAddress, client_ip_);
     configs.emplace(kConfigurationKeyMTU, interface_mtu_);
+    configs.emplace(kConfigurationKeyBroadcastAddress, broadcast_address_);
     configs.emplace(kConfigurationKeyRouters, router_);
     configs.emplace(kConfigurationKeyDNS, dns_server_);
     configs.emplace(kConfigurationKeyVendorEncapsulatedOptions,
