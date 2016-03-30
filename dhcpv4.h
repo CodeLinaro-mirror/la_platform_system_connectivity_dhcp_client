@@ -31,6 +31,7 @@
 #include "dhcp_client/dhcp.h"
 #include "dhcp_client/dhcp_message.h"
 #include "dhcp_client/event_dispatcher_interface.h"
+#include "shill/net/arp_client.h"
 
 namespace dhcp_client {
 
@@ -54,6 +55,9 @@ class DHCPV4 : public DHCP {
   void Stop();
 
  private:
+  void ArpProbeReplyReceivedTask(int fd);
+  void ArpProbeReplyTimeoutTask();
+  void CheckIpCollision();
   bool CreateRawSocket();
   bool MakeRawPacket(const DHCPMessage& message, shill::ByteString* buffer);
   void OnReadError(const std::string& error_msg);
@@ -68,7 +72,7 @@ class DHCPV4 : public DHCP {
   // Return -1 if any header is invalid.
   int ValidatePacketHeader(const unsigned char* buffer, size_t len);
   bool ValidateOptions(const DHCPMessage& msg);
-  void ResetStateVariables();
+  void ResetState();
 
   // Util functions.
   uint32_t MasktoCIDR(uint32_t subnet_mask);
@@ -106,9 +110,11 @@ class DHCPV4 : public DHCP {
   // Enable unicast ARP on renew.
   bool unicast_arp_;
 
+  std::unique_ptr<shill::ArpClient> arp_client_;
   EventDispatcherInterface* event_dispatcher_;
   shill::IOHandlerFactory *io_handler_factory_;
   std::unique_ptr<shill::IOHandler> input_handler_;
+  std::unique_ptr<shill::IOHandler> receive_arp_response_handler_;
   base::WeakPtrFactory<DHCPV4> weak_ptr_factory_;
 
   // DHCP state variables.
@@ -137,6 +143,7 @@ class DHCPV4 : public DHCP {
   // Timeout callbacks.
   base::CancelableClosure renewal_task_callback_;
   base::CancelableClosure rebind_task_callback_;
+  base::CancelableClosure arp_probe_reply_timeout_task_callback_;
 
   // Socket used for sending and receiving DHCP messages.
   int socket_;

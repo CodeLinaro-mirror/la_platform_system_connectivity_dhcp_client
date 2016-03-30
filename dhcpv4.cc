@@ -36,6 +36,8 @@
 #include "dhcp_client/dhcp_options.h"
 #include "dhcp_client/file_io.h"
 #include "dhcp_client/service_adaptor_interface.h"
+#include "shill/net/arp_packet.h"
+#include "shill/net/ip_address.h"
 
 using base::Bind;
 using base::Unretained;
@@ -70,6 +72,9 @@ const uint8_t kDefaultParameterRequestList[] = {
     kDHCPOptionRenewalTime,
     kDHCPOptionRebindingTime
 };
+const uint8_t kZeroHardwareAddress[] =
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+const int kArpProbeReplyTimeoutSeconds = 1;
 
 // Socket filter for dhcp packet.
 const sock_filter dhcp_bpf_filter[] = {
@@ -126,6 +131,7 @@ DHCPV4::DHCPV4(ServiceAdaptorInterface* adaptor,
       request_hostname_(request_hostname),
       arp_gateway_(arp_gateway),
       unicast_arp_(unicast_arp),
+      arp_client_(new shill::ArpClient(interface_index)),
       event_dispatcher_(event_dispatcher),
       io_handler_factory_(
           IOHandlerFactoryContainer::GetInstance()->GetIOHandlerFactory()),
@@ -134,7 +140,7 @@ DHCPV4::DHCPV4(ServiceAdaptorInterface* adaptor,
       socket_(kInvalidSocketDescriptor),
       sockets_(new shill::Sockets()),
       random_engine_(time(nullptr)) {
-  ResetStateVariables();
+  ResetState();
 }
 
 DHCPV4::~DHCPV4() {
@@ -143,13 +149,16 @@ DHCPV4::~DHCPV4() {
   }
 }
 
-void DHCPV4::ResetStateVariables() {
+void DHCPV4::ResetState() {
   state_ = State::INIT;
   server_identifier_ = 0;
   transaction_id_ = 0;
   offered_ip_address_ = 0;
   client_ip_ = INADDR_ANY;
   server_ip_ = INADDR_BROADCAST;
+  renewal_task_callback_.Cancel();
+  rebind_task_callback_.Cancel();
+  arp_probe_reply_timeout_task_callback_.Cancel();
 }
 
 void DHCPV4::ParseRawPacket(shill::InputData* data) {
@@ -226,7 +235,7 @@ bool DHCPV4::Start() {
     state_ = State::INIT_REBOOT;
     LOG(INFO) << "Start from INIT_REBOOT state";
     if (!SendRequest()) {
-      ResetStateVariables();
+      ResetState();
       EmitEvent(kReasonFail);
       return false;
     }
@@ -267,6 +276,7 @@ void DHCPV4::Stop() {
     sockets_->Close(socket_);
     socket_ = kInvalidSocketDescriptor;
   }
+  arp_client_->Stop();
 }
 
 bool DHCPV4::CreateRawSocket() {
@@ -389,7 +399,8 @@ void DHCPV4::HandleAck(const DHCPMessage& msg) {
     return;
   }
 
-  // TODO(nywang): Validate the ip address using ARP.
+  CheckIpCollision();
+
   // TODO(nywang): Validate the gateway address using ARP.
   // Accept the ACK.
   uint32_t lease_time = msg.lease_time();
@@ -460,7 +471,7 @@ void DHCPV4::HandleNak(const DHCPMessage& msg) {
   }
 
   // Set state variables upon receiving a valid Nak.
-  ResetStateVariables();
+  ResetState();
 
   EmitEvent(kReasonNak);
 }
@@ -495,6 +506,72 @@ bool DHCPV4::SendDiscover() {
   state_ = State::SELECT;
   transaction_id_ = transaction_id;
   return true;
+}
+
+void DHCPV4::CheckIpCollision() {
+  if (!arp_client_->StartReplyListener()) {
+    LOG(ERROR) << "Failed to start ARP client";
+    return;
+  }
+  receive_arp_response_handler_.reset(
+      io_handler_factory_->CreateIOReadyHandler(
+          arp_client_->socket(),
+          shill::IOHandler::kModeInput,
+          Bind(&DHCPV4::ArpProbeReplyReceivedTask,
+               weak_ptr_factory_.GetWeakPtr())));
+
+  // According to RFC 5227, ARP Probe uses all-zero 'sender address' to avoid
+  // polluting ARP caches. The 'target address' should be set to address being
+  // probed.
+  // RFC 5227 also states that target MAC address should be all-zero.
+  shill::ArpPacket request(shill::IPAddress(IPtoString(INADDR_ANY)),
+                           shill::IPAddress(IPtoString(offered_ip_address_)),
+                           hardware_address_,
+                           ByteString(kZeroHardwareAddress, IFHWADDRLEN));
+  LOG(INFO) << "Probing expected ip address: "
+            << IPtoString(offered_ip_address_);
+  if (!arp_client_->TransmitRequest(request)) {
+    LOG(ERROR) << "Failed to send ARP Probe request";
+    arp_client_->Stop();
+    receive_arp_response_handler_.reset();
+    return;
+  }
+  // We succeeded to send ARP probe:
+  arp_probe_reply_timeout_task_callback_.Reset(
+      Bind(&DHCPV4::ArpProbeReplyTimeoutTask, weak_ptr_factory_.GetWeakPtr()));
+  event_dispatcher_->PostDelayedTask(
+      arp_probe_reply_timeout_task_callback_.callback(),
+      1000 * kArpProbeReplyTimeoutSeconds);
+}
+
+void DHCPV4::ArpProbeReplyReceivedTask(int fd) {
+  shill::ArpPacket packet;
+  shill::ByteString sender;
+  if (!arp_client_->ReceivePacket(&packet, &sender)) {
+    return;
+  }
+  // According to RFC 5227, we only check the sender's ip address.
+  shill::IPAddress offered_ip_address =
+      shill::IPAddress(IPtoString(offered_ip_address_));
+  if (!offered_ip_address.Equals(packet.local_ip_address())) {
+    LOG(ERROR) << "Response is not for the expecte IP address.";
+    return;
+  }
+
+  // Collision is found:
+  LOG(ERROR) << "IP Collision found. Discard the lease.";
+  arp_client_->Stop();
+  receive_arp_response_handler_.reset();
+  arp_probe_reply_timeout_task_callback_.Cancel();
+  // TODO(nywang): send DHCP_DECLINE to server.
+  ResetState();
+}
+
+void DHCPV4::ArpProbeReplyTimeoutTask() {
+  // TODO(nywang): Broadcast ARP announcement.
+  arp_client_->Stop();
+  receive_arp_response_handler_.reset();
+  arp_probe_reply_timeout_task_callback_.Cancel();
 }
 
 bool DHCPV4::SendRequest() {
@@ -555,7 +632,7 @@ bool DHCPV4::SendRelease() {
     return false;
   }
   // Set state variables upon success.
-  ResetStateVariables();
+  ResetState();
   return true;
 }
 
