@@ -131,6 +131,8 @@ class DHCPV4 : public DHCP {
   uint32_t server_ip_;
   // Interface mtu.
   uint16_t interface_mtu_;
+  // Broadcast address.
+  uint32_t broadcast_address_;
   // Aka Default Gateway.
   std::vector<uint32_t> router_;
   // Domain Name Servers.

@@ -68,12 +68,16 @@ struct __attribute__((__packed__)) RawDHCPMessage {
 
 DHCPMessage::DHCPMessage()
     : subnet_mask_(0),
+      interface_mtu_(0),
+      broadcast_address_(0),
       requested_ip_address_(0),
       lease_time_(0),
       message_type_(0),
       server_identifier_(0),
       renewal_time_(0),
       rebinding_time_(0) {
+  options_map_.insert(std::make_pair(kDHCPOptionBroadcastAddr,
+      ParserContext(new UInt32Parser(), &broadcast_address_)));
   options_map_.insert(std::make_pair(kDHCPOptionMessageType,
       ParserContext(new UInt8Parser(), &message_type_)));
   options_map_.insert(std::make_pair(kDHCPOptionLeaseTime,

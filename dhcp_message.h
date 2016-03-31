@@ -81,6 +81,7 @@ class DHCPMessage {
   void SetVendorSpecificInfo(const shill::ByteString& vendor_specific_info);
 
   // DHCP option and field getters
+  uint32_t broadcast_address() const { return broadcast_address_; }
   const shill::ByteString& client_hardware_address() const {
     return client_hardware_address_;
   }
@@ -158,6 +159,8 @@ class DHCPMessage {
   std::string domain_name_;
   // Option 26: Interface MTU.
   uint16_t interface_mtu_;
+  // Option 28: Broadcast Address.
+  uint32_t broadcast_address_;
   // Option 43: Vendor Specific Information.
   shill::ByteString vendor_specific_info_;
   // Option 50: Requested IP Address.
